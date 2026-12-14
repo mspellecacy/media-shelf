@@ -1,0 +1,12 @@
+# Copy this file to share.conf and put your NAS in it. The share needs a "movies" and a "tv" folder at its top.
+# The TV app has these compiled in, so build it again after changing them.
+
+# The NAS's name on your network, or its IP address.
+host = nas.local
+
+# The name of the share.
+share = media
+
+# The NAS's IP address, for Android TV, which can't look up .local names. Leave it empty when host is already
+# an IP address.
+address =

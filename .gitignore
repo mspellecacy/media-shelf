@@ -1,0 +1,10 @@
+# Yours alone: your NAS, your TMDB key, and what the importer has copied.
+share.conf
+tmdb.key
+imports/
+
+# Builds. An APK holds your TMDB key, and .build/ the key it is signed with.
+.build/
+*.apk
+*.idsig
+__pycache__/

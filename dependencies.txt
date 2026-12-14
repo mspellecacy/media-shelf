@@ -1,0 +1,4 @@
+eu/agno3/jcifs/jcifs-ng/2.1.10/jcifs-ng-2.1.10.jar
+org/slf4j/slf4j-api/1.7.36/slf4j-api-1.7.36.jar
+org/slf4j/slf4j-nop/1.7.36/slf4j-nop-1.7.36.jar
+org/bouncycastle/bcprov-jdk18on/1.76/bcprov-jdk18on-1.76.jar

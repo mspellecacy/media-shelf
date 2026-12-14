@@ -1,0 +1,57 @@
+/* The TV app's colours (Shelf.java). */
+@define-color shelf_bg #0e1512;
+@define-color shelf_panel #18241f;
+@define-color shelf_control #1f2e27;
+@define-color shelf_text #f0f5ed;
+@define-color shelf_muted #a9bbb1;
+@define-color shelf_accent #b8f2c4;
+@define-color shelf_row #2a5a45;
+
+@define-color window_bg_color @shelf_bg;
+@define-color window_fg_color @shelf_text;
+@define-color view_bg_color @shelf_bg;
+@define-color view_fg_color @shelf_text;
+@define-color headerbar_bg_color @shelf_bg;
+@define-color headerbar_fg_color @shelf_text;
+@define-color headerbar_backdrop_color @shelf_bg;
+@define-color popover_bg_color @shelf_control;
+@define-color popover_fg_color @shelf_text;
+@define-color dialog_bg_color @shelf_panel;
+@define-color dialog_fg_color @shelf_text;
+@define-color card_bg_color @shelf_panel;
+@define-color card_fg_color @shelf_text;
+@define-color accent_color @shelf_accent;
+@define-color accent_bg_color @shelf_accent;
+@define-color accent_fg_color @shelf_bg;
+
+.dim { color: @shelf_muted; }
+
+.tab { background: @shelf_control; padding-left: 16px; padding-right: 16px; }
+.tab:hover { background: shade(@shelf_control, 1.25); }
+.tab:checked { color: @shelf_accent; box-shadow: inset 0 0 0 2px @shelf_accent; }
+
+.info { padding: 2px 20px 6px 14px; min-height: 32px; }
+.here { color: @shelf_accent; padding: 0 8px; }
+.crumb { color: @shelf_muted; font-weight: normal; padding: 2px 8px; min-height: 0; }
+
+.titles { background: none; padding: 0 12px 20px 12px; }
+.titles > child, .titles > row { border-radius: 14px; padding: 10px; margin: 2px; outline: none; }
+.titles > row { padding: 8px 14px 8px 8px; }
+.titles > child:hover, .titles > row:hover { background: @shelf_panel; }
+.titles > child:selected, .titles > row:selected { background: @shelf_row; }
+.titles:focus-within > child:selected, .titles:focus-within > row:selected { box-shadow: inset 0 0 0 2px @shelf_accent; }
+.titles .title { font-weight: 600; }
+.titles > row .title { font-size: 1.1em; }
+.titles .detail { color: @shelf_muted; font-size: 0.9em; }
+.titles > :selected .detail { color: @shelf_text; }
+
+.art { background: #24362d; border-radius: 8px; }
+
+.detail-pane { background: @shelf_panel; border-radius: 16px; margin: 0 16px 16px 4px; padding: 20px; }
+.detail-art { margin-bottom: 10px; }
+.detail-title { font-size: 1.6em; font-weight: 800; }
+.facts { color: @shelf_accent; line-height: 1.15; }
+.overview { color: @shelf_muted; font-size: 1.05em; line-height: 1.15; }
+.buttons { margin: 10px 0 12px 0; }
+
+.about { margin: 4px 24px 20px 24px; }
