@@ -15,7 +15,7 @@ and images stay behind. Files are COPIED: the downloads stay where they are unle
 Nothing is overwritten. A folder still downloading, an episode or movie already on the share, and an episode
 with no number are skipped and listed. Then the new titles are catalogued as prefill.py would: TMDB entry,
 poster and preview in the library's .mediashelf/index.json, plus previews for the files inside, uploaded as
-GUEST.
+GUEST. A successful batch publishes one library snapshot unless you pass --no-publish.
 
   ./tools/shelf_import.py ~/Downloads/Some.Movie.2023.1080p.WEB ...   # a checklist of the titles; Enter copies
   ./tools/shelf_import.py --unsafe DIR ...                             # ... then delete the downloads copied
@@ -783,6 +783,7 @@ def arguments(argv):
     how = ap.add_mutually_exclusive_group()
     how.add_argument("--go", action="store_true", help="copy everything importable without asking")
     how.add_argument("--dry-run", action="store_true", help="only print what would happen")
+    ap.add_argument("--no-publish", action="store_true", help="defer publishing the library snapshot")
     ap.add_argument("--unsafe", action="store_true", help="delete the downloads once copied and checked")
     kind = ap.add_mutually_exclusive_group()
     kind.add_argument("--tv", dest="kind", action="store_const", const="tv", help="every DIR is a show")
@@ -871,6 +872,8 @@ def main(argv):
     if copied:
         print("\ncataloguing (close Media Shelf if it's open) ...", flush=True)
         catalog(copied)
+        if failed is None and not args.no_publish:
+            prefill.publish_snapshot()
         if unsafe:  # last: planning a rerun needs the downloads, should the cataloguing fail
             remove_sources([p for p in copied if p in sure_of], note)
     print(("stopped; run the same command again to finish. " if failed else "done. ") +

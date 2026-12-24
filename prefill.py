@@ -7,14 +7,14 @@ previews and metadata for renamed or removed entries are deleted.
 Media is read through the desktop mount (SHARE); results are staged locally and uploaded as GUEST
 by tools/ShareSync.java, so the app (which also writes as guest) can update them later. Run
 ./build.sh once first (it downloads the SMB library). Close the app while this runs so the two
-don't overwrite each other's index.json.
+don't overwrite each other's index.json. Publishes one library snapshot after all uploads succeed.
 
   ./prefill.py                 # all of movies and tv
   ./prefill.py tv/Firefly      # one folder
   ./prefill.py --meta          # only TMDB metadata for top-level titles (no stills, no pruning)
   SHARE=/mnt/share ./prefill.py
 """
-import json, os, re, subprocess, sys, tempfile, urllib.parse, urllib.request
+import argparse, json, os, re, subprocess, sys, tempfile, urllib.parse, urllib.request
 
 import nas
 
@@ -153,6 +153,15 @@ def sync():
     subprocess.run(["java", "-cp", CLASSPATH, "ShareSync", STAGE, to["address"] or to["host"], to["share"]], check=True)
 
 
+def publish_snapshot():
+    """Use the desktop interpreter for Gio even when the importer runs in a venv."""
+    print("Publishing library snapshot ...", flush=True)
+    try:
+        subprocess.run(["/usr/bin/python3", f"{HERE}/desktop/publish.py"], check=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Cataloguing finished but publication failed ({error}). Retry with /usr/bin/python3 {HERE}/desktop/publish.py")
+
+
 def art(names, *stems):
     lower = {n.lower(): n for n in names}
     for s in stems:
@@ -266,17 +275,28 @@ def walk(lib, rel=""):
             json.dump(index, f, indent=1)
 
 
-if __name__ == "__main__":
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     allow_abbrev=False)
+    parser.add_argument("--meta", action="store_true", help="only update top-level metadata")
+    parser.add_argument("--no-publish", action="store_true", help="defer publishing the library snapshot")
+    parser.add_argument("targets", nargs="*", metavar="FOLDER")
+    args = parser.parse_intermixed_args(argv)
     if not nas.is_set():
         sys.exit(nas.UNSET)
     os.makedirs(f"{HERE}/.build/tools", exist_ok=True)
     subprocess.run(["javac", "-nowarn", "-cp", f"{HERE}/.build/lib/*", "-d", f"{HERE}/.build/tools",
                     f"{HERE}/tools/ShareSync.java"], check=True)
-    only_meta = "--meta" in sys.argv
     try:
-        for target in [a for a in sys.argv[1:] if a != "--meta"] or ["movies", "tv"]:
+        for target in args.targets or ["movies", "tv"]:
             lib, _, rel = target.strip("/").partition("/")
-            meta(lib) if only_meta else walk(lib, rel)
+            meta(lib) if args.meta else walk(lib, rel)
             sync()  # upload per library so a long run lands in stages
     finally:
         sync()
+    if not args.no_publish:
+        publish_snapshot()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

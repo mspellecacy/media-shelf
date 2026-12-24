@@ -84,6 +84,14 @@ uploads the results as GUEST with `tools/ShareSync.java` (run `./build.sh` once
 first). The upload has to be as guest: the app writes as guest, and guest usually
 can't write into folders another account created.
 
+Both `./prefill.py` and `./tools/shelf_import.py` publish a full library snapshot
+once after a successful batch, including a targeted prefill or `--meta` run.
+The publisher needs Python 3.11+ with Gio and write access to the share root.
+Use `--no-publish` to defer this step across batches, then run
+`/usr/bin/python3 desktop/publish.py` once. Use the same command to retry a
+failed publication. After an undo, run `./prefill.py movies tv` to prune and
+republish. Clients check for the new snapshot on startup or Refresh.
+
 ## Desktop
 
 `./desktop/install.sh` adds **Media Shelf** to the app launcher of a Linux desktop

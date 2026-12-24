@@ -46,7 +46,9 @@ class Import(unittest.TestCase):
         si.ROOTS.clear()
         si.size.cache_clear()
         self.catalogued = []
-        for target, name, new in ((si, "match", fake_match), (si, "season_titles", lambda *a: {}),
+        self.publish = mock.Mock()
+        for target, name, new in ((si.prefill, "publish_snapshot", self.publish),
+                                  (si, "match", fake_match), (si, "season_titles", lambda *a: {}),
                                   (si, "build_sync", lambda: None), (si, "catalog", self.catalogued.extend),
                                   (si, "LOGS", os.path.join(self.home, "logs")), (si.prefill, "sync", no_upload),
                                   (si.prefill, "fetch", no_upload)):
@@ -83,6 +85,42 @@ class Import(unittest.TestCase):
                 mock.patch("builtins.input", lambda prompt="": answer):
             si.main([os.path.join(self.dl, a) if not a.startswith("-") and not os.path.isabs(a) else a for a in argv])
         return out.getvalue()
+
+    def test_publish_once_after_import(self):
+        self.put("Alien.1979.mkv")
+        self.put("Aliens.1986.mkv")
+        self.run_main("--dry-run", "Alien.1979.mkv")
+        self.publish.assert_not_called()
+        self.run_main("--go", "Alien.1979.mkv", "Aliens.1986.mkv")
+        self.assertEqual(len(self.catalogued), 2)
+        self.publish.assert_called_once_with()
+
+    def test_deferred_import(self):
+        self.put("Alien.1979.mkv")
+        self.run_main("--go", "--no-publish", "Alien.1979.mkv")
+        self.assertTrue(self.catalogued)
+        self.publish.assert_not_called()
+
+    def test_publish_failure_preserves_download(self):
+        source = self.put("Alien.1979.mkv")
+        self.publish.side_effect = SystemExit("publication failed")
+        with self.assertRaisesRegex(SystemExit, "publication failed"):
+            self.run_main("--go", "--unsafe", "Alien.1979.mkv")
+        self.assertTrue(os.path.exists(source))
+
+    def test_prefill_batch(self):
+        with mock.patch.object(si.prefill.subprocess, "run"), mock.patch.object(si.prefill, "sync") as sync, \
+                mock.patch.object(si.prefill, "meta") as meta, mock.patch.object(si.prefill, "walk") as walk:
+            si.prefill.main(["--meta"])
+            self.assertEqual(meta.call_args_list, [mock.call("movies"), mock.call("tv")])
+            self.publish.assert_called_once_with()
+            self.publish.reset_mock()
+            si.prefill.main(["tv/Show", "--no-publish"])
+            walk.assert_called_once_with("tv", "Show")
+            sync.side_effect = OSError("upload failed")
+            with self.assertRaises(OSError):
+                si.prefill.main(["movies"])
+            self.publish.assert_not_called()
 
     def shared(self):
         return sorted(os.path.relpath(os.path.join(dp, f), si.SHARE) for dp, _, fn in os.walk(si.SHARE) for f in fn)
