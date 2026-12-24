@@ -4,8 +4,9 @@
 Each DIR (a download folder, or a single video file) becomes one title, unless it is a collection: a folder
 whose videos name different films, each with its year ("The Snowman (1982).mp4", "The Bear (1998).mp4"),
 becomes one movie per film, and videos there without a year are left out and listed. Videos with SxxEyy in
-the name make it a show, anything else a movie. The title and year come from TMDB, so a file name like
-"Night.of.the.Living.Dead.1968.1080p.mkv" becomes
+the name make it a show, anything else a movie; with --tv, "Show - 05" will do for an episode, in the season
+its name ("Show S2 - 05") or folder ("Season 02") gives, else season 1. The title and year come from TMDB, so
+a file name like "Night.of.the.Living.Dead.1968.1080p.mkv" becomes
 
   movies/Night of the Living Dead (1968) [1080p]/Night of the Living Dead (1968) [1080p].mkv
   tv/Show (Year)/Season 01/Show - S01E02 - Episode Title.mkv   (merged into the show's folder if you have it)
@@ -48,6 +49,8 @@ import prefill  # noqa: E402  (TMDB lookup, previews and the guest upload, share
 SHARE = prefill.SHARE
 LOGS = os.path.join(HERE, "imports")
 SUBTITLE = re.compile(r"\.(srt|ass|ssa|sub|idx|vtt|sup)$", re.I)
+DASHED = re.compile(r"(?i)\s-\s+(?:(?:episode|ep|e)[ .]?)?(\d{1,3})(?:v\d)?(?=\s*(?:$|[\[(]|-\s))")
+SEASON = re.compile(r"(?i)(?<![a-z0-9])(?:season[ ._-]*|s)(\d{1,2})(?![a-z0-9])")
 SAMPLE = re.compile(r"(?i)(^|[.\-_ ])sample$")
 # What --unsafe may delete along with the files it copied, when nothing else is left in the folder (samples too).
 LEFTOVER = re.compile(r"(?i)\.(nfo|txt|jpe?g|png|gif|webp|sfv|md5|srr|url)$|^RARBG_DO_NOT_MIRROR\.exe$")
@@ -78,6 +81,21 @@ def normalize(name):
     s = SITE.sub("", re.sub(r"\[[^\]]*\]", " ", name)).strip()
     s = MINI.sub(r"(\1)", s)
     return s.replace(".", " ").replace("_", " ") if " " not in s else s
+
+
+def numbered(stem, folders):
+    """sxe() for a file known to be a show's, with only an episode number ("[Group] Show - 05 (1080p)", the usual
+    anime naming). The season is what its name ("Show S2 - 05") or else the nearest of its folders says, or 1."""
+    m = DASHED.search(stem.replace("_", " "))
+    if not m or any(BONUS_DIR.match(d) for d in folders):
+        return None
+    season = 1
+    for name in [stem[:m.start()], *reversed(folders)]:
+        s = SEASON.search(name)
+        if s or name.lower() == "specials":
+            season = int(s.group(1)) if s else 0
+            break
+    return season, [int(m.group(1))], m.end()
 
 
 def own_title(stem, end):
@@ -273,6 +291,10 @@ def plan(src, kind, tmdb_id, files=None):
     sizes = {v: os.path.getsize(full(v)) for v in videos}
     episodes = {v: sxe(prefill.stem(os.path.basename(v) or base)) for v in videos}
     tv = kind == "tv" or (kind is None and any(episodes.values()))
+    if tv:  # only now: in a movie's name, "- 05" needn't be an episode
+        top = os.path.basename(src if os.path.isdir(src) else os.path.dirname(src))
+        for v in videos:
+            episodes[v] = episodes[v] or numbered(prefill.stem(os.path.basename(v) or base), [top, *v.split(os.sep)[:-1]])
     main = max(videos, key=sizes.get)
     if files:  # the collection's name isn't this film's; a subfolder's may be
         base = next((d for d in reversed(main.split(os.sep)[:-1]) if asked_year(d)), "")

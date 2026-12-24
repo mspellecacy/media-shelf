@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for tools/shelf_import.py: the checklist, --unsafe and --undo. Run: python3 test/test_shelf_import.py
+"""Tests for tools/shelf_import.py: episode numbers, the checklist, --unsafe and --undo. Run: python3 test/test_shelf_import.py
 
 Everything happens in a temporary folder with a fake share. TMDB, the cataloguing and the guest upload are
 stubbed: the upload (prefill.sync) always goes to the NAS in share.conf, whatever SHARE says. A made-up
@@ -140,6 +140,45 @@ class Import(unittest.TestCase):
         self.put("Alien.1979.1080p.x264-GRP/info.nfo")
         self.put("Heat.1995.720p/Heat.1995.720p.mkv")
         return "Alien.1979.1080p.x264-GRP", "Heat.1995.720p"
+
+    # episode numbers
+
+    def test_anime_names_with_only_a_number(self):
+        for n in range(1, 13):
+            self.put(f"Ramen Akaneko (2024)/Season 01/[SubsPlease] Ramen Akaneko - {n:02d} (1080p) [2D02F4BE].mkv")
+        with mock.patch.object(si, "season_titles", lambda *a: {1: "First", 2: "Second"}):
+            self.run_main("--go", "--tv", "Ramen Akaneko (2024)")
+        folder = "tv/Ramen Akaneko (2024)/Season 01/Ramen Akaneko - "
+        self.assertEqual(self.shared(), [folder + "S01E01 - First.mkv", folder + "S01E02 - Second.mkv"]
+                         + [folder + f"S01E{n:02d}.mkv" for n in range(3, 13)])
+
+    def test_the_season_of_a_numbered_episode(self):
+        for stem, folders, want in (("[G] Show - 05 (1080p) [0DF11750]", ["Show"], (1, [5])),
+                                    ("[G] Show - 05 (1080p)", ["Show", "Season 02"], (2, [5])),
+                                    ("[G] Show - 05 (1080p)", ["Show S3"], (3, [5])),
+                                    ("[G] Show S2 - 05v2 (1080p)", ["Show", "Season 01"], (2, [5])),
+                                    ("[G]_Show_S2_-_05_[720p]", ["Show"], (2, [5])),
+                                    ("Show - 03", ["Show", "Specials"], (0, [3])),
+                                    ("Mob Psycho 100 - 03 (1080p)", ["x"], (1, [3])),
+                                    ("86 - 05 - A Title", ["x"], (1, [5])),
+                                    ("Show - 103", ["x"], (1, [103]))):
+            self.assertEqual(si.numbered(stem, folders)[:2], want, stem)
+        for stem in ("Show - 13.5 (1080p)", "Show - 1080p", "Show - 12 Monkeys", "Show - 01-02", "Show 05", "Show - 2024"):
+            self.assertIsNone(si.numbered(stem, ["Show"]), stem)
+        self.assertIsNone(si.numbered("Show - 01", ["Show", "Extras"]))
+        stem = "[G] Show - 05v2 - A Title (1080p)"
+        self.assertEqual(si.own_title(stem, si.numbered(stem, [])[2]), "A Title")
+
+    def test_one_numbered_file_takes_the_season_of_the_folder_it_is_in(self):
+        self.put("Show/Season 02/Show - 05 (1080p).mkv")
+        with mock.patch.object(si, "match", lambda *a: {"tmdb": 1, "type": "tv", "title": "Show", "year": "2001"}):
+            self.run_main("--go", "--tv", "Show/Season 02/Show - 05 (1080p).mkv")
+        self.assertEqual(self.shared(), ["tv/Show (2001)/Season 02/Show - S02E05.mkv"])
+
+    def test_a_number_alone_does_not_make_a_show(self):
+        self.put("Alien - 05 (1979) [1080p]/Alien - 05 (1979) [1080p].mkv")
+        self.run_main("--go", "Alien - 05 (1979) [1080p]")
+        self.assertTrue(self.shared()[0].startswith("movies/"), self.shared())
 
     # the checklist
 

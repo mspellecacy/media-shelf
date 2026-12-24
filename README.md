@@ -127,6 +127,9 @@ download folder or one video) is looked up on TMDB and copied to
 folder when you have it). A collection, meaning a folder whose videos name
 different films with their years (`The Snowman (1982).mp4`, `The Bear (1998).mp4`),
 becomes one movie per film; videos there without a year are left out and listed.
+Episodes are told by `S01E02` or `1x02` in their names. Anime releases often have only
+a number (`[Group] Show - 02 (1080p).mkv`): add `--tv` for those, and the season comes
+from the name (`Show S2 - 02`) or the folder (`Season 02`), else it is season 1.
 Subtitles follow their video, other videos in a movie
 folder go to `Featurettes/`, and samples, text files and images stay behind. Folders
 still downloading, titles or episodes already on the share and episodes without a
