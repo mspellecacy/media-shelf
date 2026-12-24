@@ -10,9 +10,10 @@ import tempfile
 import json
 
 if __package__:
-    from . import catalog, replica as r
+    from . import catalog, episode_meta, replica as r
 else:
     import catalog
+    import episode_meta
     import replica as r
 
 
@@ -29,16 +30,19 @@ def folders():
 
 def build(stage, dest, old, compact):
     offsets = {}
-    if old and not compact:
+    episodes = episode_meta.Episodes()
+    if old:
         # Never use SQLite directly over the network.
-        for key in r.PARTS:
+        for key in (("catalog",) if compact else r.PARTS):
             file = dest / r.filename(key, old[key])
             shutil.copyfile(file, stage / key)
             if r.digest(stage / key) != old[key]["sha256"]:
                 raise ValueError("Corrupt previous " + key)
         with r.database(stage / "catalog") as prev:
-            for pack, sha, start, size in prev.execute("SELECT * FROM artwork"):
-                offsets[pack, sha] = (start, size)
+            episodes.restore(prev)
+            if not compact:
+                for pack, sha, start, size in prev.execute("SELECT * FROM artwork"):
+                    offsets[pack, sha] = (start, size)
         (stage / "catalog").unlink()
 
     with ExitStack() as stack:
@@ -49,6 +53,7 @@ def build(stage, dest, old, compact):
         pool = stack.enter_context(ThreadPoolExecutor(6))
         root = Path(catalog.share())
         for folder, items in folders():
+            episodes.enrich(folder, items)
             pack = folder if folder in catalog.LIBRARIES else "episodes"
             paths = list(dict.fromkeys(p for i in items for p in (i.poster, i.preview) if p))
             refs = {None: None}
@@ -64,6 +69,7 @@ def build(stage, dest, old, compact):
             db.execute("INSERT INTO folders VALUES (?,?)", (folder, json.dumps(rows, sort_keys=True, separators=(",", ":"))))
         print(db.execute("SELECT count(*) FROM folders").fetchone()[0], "folders",
               db.execute("SELECT count(*) FROM artwork").fetchone()[0], "distinct pictures")
+        print(f"Episode descriptions {episodes.described}/{episodes.matched}, {episodes.requests} season requests, {episodes.errors} errors")
         db.commit()
 
 

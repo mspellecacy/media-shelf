@@ -42,13 +42,12 @@ import argparse, curses, functools, json, locale, os, re, subprocess, sys, time,
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 import nas  # noqa: E402
+from episodes import SXE, code, sxe  # noqa: E402
 import prefill  # noqa: E402  (TMDB lookup, previews and the guest upload, shared with prefill.py)
 
 SHARE = prefill.SHARE
 LOGS = os.path.join(HERE, "imports")
 SUBTITLE = re.compile(r"\.(srt|ass|ssa|sub|idx|vtt|sup)$", re.I)
-SXE = re.compile(r"(?i)(?<![a-z0-9])s(\d{1,2})[ ._-]?e(\d{1,3})((?:[-_]?e\d{1,3}|-\d{1,3}(?![\dp]))*)")
-NXE = re.compile(r"(?<![\dx])(\d{1,2})x(\d{2,3})(?!\d)")
 SAMPLE = re.compile(r"(?i)(^|[.\-_ ])sample$")
 # What --unsafe may delete along with the files it copied, when nothing else is left in the folder (samples too).
 LEFTOVER = re.compile(r"(?i)\.(nfo|txt|jpe?g|png|gif|webp|sfv|md5|srr|url)$|^RARBG_DO_NOT_MIRROR\.exe$")
@@ -81,15 +80,6 @@ def normalize(name):
     return s.replace(".", " ").replace("_", " ") if " " not in s else s
 
 
-def sxe(stem):
-    """(season, [episodes], end of the match) or None."""
-    m = SXE.search(stem)
-    if m:
-        return int(m.group(1)), [int(m.group(2))] + [int(x) for x in re.findall(r"\d+", m.group(3) or "")], m.end()
-    m = NXE.search(stem)
-    return (int(m.group(1)), [int(m.group(2))], m.end()) if m else None
-
-
 def own_title(stem, end):
     """The episode title a file name carries after its number, if any."""
     rest = stem[end:]
@@ -99,11 +89,6 @@ def own_title(stem, end):
     j = JUNK.search(rest)
     rest = (rest[:j.start()] if j else rest).strip(" -.")
     return rest if len(re.findall(r"[A-Za-z]", rest)) >= 2 else ""
-
-
-def code(season, eps):
-    width = 3 if max(eps) > 99 else 2
-    return f"S{season:02d}" + "-".join(f"E{e:0{width}d}" for e in eps)
 
 
 def size_mb(n):

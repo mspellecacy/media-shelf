@@ -362,6 +362,9 @@ public class Shelf extends Activity {
             String rating=m!=null&&m.optDouble("rating",0)>0?String.format(Locale.US,"★ %.1f   ·   ",m.optDouble("rating")):"";
             String length=e.length(false);
             row.detail.setText(rating+(length.isEmpty()?"":length+"   ·   ")+(e.folder?"Folder  ›":size(e))+"   ·   "+date);
+            // Phones have no separate detail pane. Keep the episode text with its row.
+            if(!television&&m!=null&&m.has("episodeCode")&&!m.optString("overview").isEmpty())
+                row.detail.append("\n"+m.optString("overview"));
             thumbnails.bind(row.image,e,false);
             return row;
         }

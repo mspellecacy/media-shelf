@@ -169,6 +169,15 @@ episode length). To redo a wrong match, delete its entry there. Entries matched
 before genres were kept get them from `./prefill.py --meta`, which only updates
 the two top-level `index.json` files (no stills or pruning).
 
+Publication also adds episode names, descriptions and runtimes to the SQLite
+catalog using the show's TMDB ID and episode numbers such as `S02E03` or
+`2x03`. Put numbered videos directly in the show folder or in `Season 02`
+or `Specials`. Bonus folders are skipped. If the filename includes an episode title, the
+publisher checks it against TMDB to handle alternate broadcast orders and
+combined episodes. The publisher reuses saved descriptions across runs and
+retries missing ones. Unmatched files keep their local episode number and title.
+These details sync with the catalog and require no client-side TMDB requests.
+
 [TMDB's terms](https://www.themoviedb.org/api-terms-of-use) are between you and them,
 as it is your key. Two worth knowing: no commercial use without an agreement, and no
 keeping their data for more than six months. Media Shelf doesn't expire what it saved.
