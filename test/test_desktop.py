@@ -36,6 +36,33 @@ class Share(unittest.TestCase):
         for library in catalog.LIBRARIES:
             os.makedirs(os.path.join(catalog.share(), library))
 
+    def test_local_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, XDG_CACHE_HOME=tmp):
+            put("movies/Dune.mkv")
+            put("movies/.mediashelf/Dune.mkv.jpg", b"original")
+            put("movies/.mediashelf/index.json", json.dumps({"Dune.mkv": DUNE}).encode())
+            first, stamp = catalog.snapshot("movies")
+            art = first[0].preview
+            self.assertEqual(catalog.picture(art, stamp), b"original")
+            put("movies/New.mp4")
+            put(art, b"replacement")
+            with mock.patch.object(catalog, "entries", side_effect=AssertionError), mock.patch("builtins.open", side_effect=AssertionError):
+                cached, same = catalog.snapshot("movies")
+                self.assertEqual(stamp, same)
+                self.assertEqual([vars(i) for i in first], [vars(i) for i in cached])
+                self.assertEqual(catalog.picture(art, same), b"original")
+            updated, new = catalog.snapshot("movies", refresh=True)
+            self.assertEqual(len(updated), 2)
+            self.assertEqual(catalog.picture(art, new), b"replacement")
+            put("movies/Third.mkv")
+            with mock.patch("time.time_ns", return_value=new + 86400 * 10**9):
+                self.assertEqual(len(catalog.snapshot("movies")[0]), 3)
+
+    def test_cache_unavailable(self):
+        put("movies/Test.mp4")
+        with mock.patch.object(catalog, "database", side_effect=OSError):
+            self.assertEqual(names(catalog.snapshot("movies")[0]), ["Test.mp4"])
+
     def test_paths(self):
         self.assertEqual(catalog.cache_dir("movies"), "movies/.mediashelf")
         self.assertEqual(catalog.cache_dir("tv/Firefly (2002)/Season 01"), "tv/.mediashelf/Firefly (2002)/Season 01")

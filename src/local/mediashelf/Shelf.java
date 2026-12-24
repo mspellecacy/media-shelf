@@ -49,6 +49,13 @@ public class Shelf extends Activity {
             path=dir.path+"/"+name;
             folder=f.isDirectory(); date=f.lastModified(); size=folder?0:f.length();
         }
+        Item(Thumbnails.Dir dir,org.json.JSONArray row) throws Exception {
+            this.dir=dir;
+            name=row.getString(0); path=dir.path+"/"+name;
+            folder=row.getBoolean(1); date=row.getLong(2); size=row.getLong(3);
+            cover=row.isNull(4)?null:row.getString(4);
+            dir.restore(name,row.optJSONObject(5),row.getBoolean(6),row.getBoolean(7));
+        }
         JSONObject meta(){JSONObject e=dir.get(name); return e!=null&&!e.optString("title").isEmpty()?e:null;}
         String title(){
             JSONObject m=meta(); if(m==null)return folder?name:Thumbnails.stem(name);
@@ -125,7 +132,7 @@ public class Shelf extends Activity {
         sortButton=button("",()->new AlertDialog.Builder(this).setTitle("Sort this folder")
             .setSingleChoiceItems(ORDERS,sort,(d,w)->{sort=w;getPreferences(0).edit().putInt("sort",w).apply(); render();d.dismiss();}).show());
         tools.addView(sortButton,gap(-2,-2,0));
-        tools.addView(button("Refresh",()->load()),gap(-2,-2,0));
+        tools.addView(button("Refresh",()->load(true)),gap(-2,-2,0));
         if(television)tools.addView(button("About",this::about),gap(-2,-2,0));
         filter.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int a,int c,int n){} public void afterTextChanged(Editable e){}
@@ -225,7 +232,8 @@ public class Shelf extends Activity {
         int at=list.getSelectedItemPosition(); if(at>=0)positions.put(path,at);
         path=next; loaded=false;filter.setText("");getPreferences(0).edit().putString("path",path).apply();load();
     }
-    void load(){
+    void load(){load(false);}
+    void load(boolean refresh){
         final int ticket=++generation;
         final String folder=path;
         thumbnails.cancelAll();
@@ -236,23 +244,10 @@ public class Shelf extends Activity {
         crumb.setText(slash<0?"":path.substring(slash+1).replace("/","  ›  ")); sortButton.setText(ORDERS[sort]+" ▾");
         loaded=false; entries.clear();visible.clear();adapter.notifyDataSetChanged();showDetail(null);status.setText("Opening folder…");
         io.execute(()->{
-            List<Item> found=new ArrayList<>();
-            Map<String,String> images=new HashMap<>();
-            try(SmbFile dir=Library.open(folder,true)){
-                Thumbnails.Dir cache=new Thumbnails.Dir(folder);
-                for(SmbFile file:dir.listFiles()){
-                    try(SmbFile f=file){
-                        String n=f.getName();
-                        if(n.startsWith("."))continue;
-                        if(n.endsWith("/") || Library.video(n)) found.add(new Item(cache,f));
-                        else Thumbnails.indexImage(images,n);
-                    }
-                }
-                for(Item item:found){
-                    String base=item.folder?item.name:Thumbnails.stem(item.name);
-                    String cover=Thumbnails.matchingImage(images,base+"-thumb",base+"-poster",base);
-                    if(cover!=null)item.cover=folder+"/"+cover;
-                }
+            try {
+                LocalCatalog local=LocalCatalog.get(this);
+                List<Item> cached=refresh?null:local.read(folder);
+                List<Item> found=cached!=null?cached:scan(folder,local);
                 runOnUiThread(()->{
                     if(ticket!=generation)return;
                     entries.addAll(found);loaded=true;render();
@@ -263,6 +258,28 @@ public class Shelf extends Activity {
                 });
             }catch(Exception e){runOnUiThread(()->{if(ticket==generation)status.setText("Couldn’t open "+Nas.HOST+". Check Wi-Fi and press Refresh. ("+e.getClass().getSimpleName()+")");});}
         });
+    }
+    List<Item> scan(String folder,LocalCatalog local) throws Exception {
+        List<Item> found=new ArrayList<>();
+        Map<String,String> images=new HashMap<>();
+        try(SmbFile dir=Library.open(folder,true)){
+            Thumbnails.Dir cache=new Thumbnails.Dir(folder,local);
+            for(SmbFile file:dir.listFiles()){
+                try(SmbFile f=file){
+                    String n=f.getName();
+                    if(n.startsWith("."))continue;
+                    if(n.endsWith("/") || Library.video(n)) found.add(new Item(cache,f));
+                    else Thumbnails.indexImage(images,n);
+                }
+            }
+            for(Item item:found){
+                String base=item.folder?item.name:Thumbnails.stem(item.name);
+                String cover=Thumbnails.matchingImage(images,base+"-thumb",base+"-poster",base);
+                if(cover!=null)item.cover=folder+"/"+cover;
+            }
+            local.store(cache,found);
+            return found;
+        }
     }
     /** Genres come from TMDB, so only top-level titles have them; the button shows where any entry does. */
     void chooseGenre(){

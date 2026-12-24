@@ -1,8 +1,10 @@
-"""What Media Shelf shows: folders, titles and saved artwork on the share. No GTK, and nothing here writes.
+"""What Media Shelf shows: folders, titles and saved artwork on the share. No GTK. Writes only to the local cache.
 
 The share is read through the GNOME mount, a named login. The TV app and prefill.py write .mediashelf as
 guest, and guest can't write into anything the named login creates there, so the desktop app only reads it.
 The rules (what counts as a video, titles, lengths, sort orders) are those of Shelf.java and Library.java."""
+from contextlib import closing, contextmanager
+import sqlite3
 import json
 import os
 import re
@@ -198,3 +200,64 @@ def genre_counts(items):
         for genre in item.genres:
             counts[genre] = counts.get(genre, 0) + 1
     return sorted(counts.items(), key=lambda c: natural(c[0]))
+
+
+# Cache whole folders, the unit of browsing. Each refresh gets a new artwork
+# namespace so an in-flight read cannot reintroduce an old image.
+@contextmanager
+def database():
+    root = os.path.join(os.getenv("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "media-shelf")
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    with closing(sqlite3.connect(os.path.join(root, "catalog.db"), timeout=2)) as db, db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=NORMAL")
+        db.execute("CREATE TABLE IF NOT EXISTS folders (source TEXT PRIMARY KEY, stamp INTEGER, items TEXT)")
+        db.execute("CREATE TABLE IF NOT EXISTS pictures (stamp INTEGER, path TEXT, data BLOB, PRIMARY KEY(stamp,path))")
+        yield db
+
+
+def snapshot(path, refresh=False):
+    if not valid(path):
+        raise ValueError(path)
+    if not (os.environ.get("SHARE") or nas.is_set()):
+        raise NotSet
+    source = os.path.join(os.path.abspath(share()), path)
+    if not refresh:
+        try:
+            with database() as db:
+                row = db.execute("SELECT stamp,items FROM folders WHERE source=?", (source,)).fetchone()
+            if row and 0 <= time.time_ns() - row[0] < 86400 * 10**9:
+                return [Item(path, *args) for args in json.loads(row[1])], row[0]
+        except (OSError, sqlite3.Error, ValueError, TypeError):
+            pass
+    stamp = time.time_ns()
+    items = load(path)
+    data = json.dumps([[i.name, i.is_folder, i.size, i.modified, i.meta, i.preview, i.poster] for i in items])
+    try:
+        with database() as db:
+            db.execute("INSERT OR REPLACE INTO folders VALUES (?,?,?)", (source, stamp, data))
+            db.execute("DELETE FROM pictures WHERE stamp NOT IN (SELECT stamp FROM folders)")
+    except (OSError, sqlite3.Error):
+        pass
+    return items, stamp
+
+
+def picture(path, stamp):
+    try:
+        with database() as db:
+            row = db.execute("SELECT data FROM pictures WHERE stamp=? AND path=?", (stamp, path)).fetchone()
+            if row:
+                return row[0]
+    except (OSError, sqlite3.Error):
+        pass
+    with open(os.path.join(share(), path), "rb") as f:
+        data = f.read()
+    if data and len(data) <= 2 << 20:
+        try:
+            with database() as db:
+                db.execute("INSERT OR REPLACE INTO pictures VALUES (?,?,?)", (stamp, path, data))
+                if db.execute("SELECT sum(length(data)) FROM pictures").fetchone()[0] > 256 << 20:
+                    db.execute("DELETE FROM pictures WHERE rowid IN (SELECT rowid FROM pictures ORDER BY rowid LIMIT 64)")
+        except (OSError, sqlite3.Error):
+            pass
+    return data

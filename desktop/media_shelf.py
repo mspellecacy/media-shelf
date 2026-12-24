@@ -70,6 +70,7 @@ class Artwork:
     def get(self, path, show, position=None):
         """Calls show(texture) at once if the picture is in memory, else when it has been read. Returns a
         request to drop() when the picture is no longer wanted. No position means ahead of all the titles."""
+        path = (self.stamp, path)
         if path in self.memory:
             self.memory.move_to_end(path)
             show(self.memory[path])
@@ -100,8 +101,8 @@ class Artwork:
                 request = min(self.waiting, key=lambda r: -1 if r[2] is None else abs(r[2] - self.middle))
                 self.waiting.remove(request)
             try:
-                with open(os.path.join(catalog.share(), request[0]), "rb") as f:
-                    texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(f.read()))
+                stamp, path = request[0]
+                texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(catalog.picture(path, stamp)))
             except (OSError, GLib.Error) as e:
                 print(f"media-shelf: no picture from {request[0]}: {e}", file=sys.stderr)
                 continue
@@ -459,24 +460,24 @@ class Window(Adw.ApplicationWindow):
         self.remember()
         self.artwork.forget()
         self.films.clear()
-        self.load()
+        self.load(refresh=True)
 
-    def load(self, mounted=False):
+    def load(self, mounted=False, refresh=False):
         """Reads the folder on a thread. The old titles stay up until the new ones arrive, or a spinner after
         a moment. The ticket makes the last folder asked for win."""
         self.ticket += 1
         self.show_place()
         GLib.timeout_add(300, self.still_loading, self.ticket)
-        in_background(self.read, self.ticket, self.path, mounted)
+        in_background(self.read, self.ticket, self.path, mounted, refresh)
 
-    def read(self, ticket, path, mounted):
+    def read(self, ticket, path, mounted, refresh):
         try:
             # Just connected: the mounted folder can turn up a moment after GNOME says it is done.
             for _ in range(30 if mounted else 0):
                 if os.path.isdir(catalog.share()):
                     break
                 time.sleep(0.1)
-            found = catalog.load(path)
+            found = catalog.snapshot(path, refresh or mounted)
         except Exception as e:  # whatever it is, show it rather than spin forever
             found = e
         later(self.loaded, ticket, path, found, mounted)
@@ -499,7 +500,7 @@ class Window(Adw.ApplicationWindow):
                 self.toasts.add_toast(Adw.Toast(title=f"{GLib.markup_escape_text(path.rpartition('/')[2])} is no longer there"))
                 return self.go_back()
             return self.problem(found)
-        self.items = found
+        self.items, self.artwork.stamp = found
         self.fill_genres()
         self.render(self.positions.get(path), focus=True)
 

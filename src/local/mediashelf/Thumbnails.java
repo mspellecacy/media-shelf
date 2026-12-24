@@ -47,7 +47,21 @@ final class Thumbnails {
         final boolean root;
         final Set<String> files = Collections.synchronizedSet(new HashSet<>());
         private final JSONObject index;
-        Dir(String path) {
+        final LocalCatalog local;
+        final long stamp;
+        final boolean snapshot;
+        Dir(String path, LocalCatalog local, long stamp) {
+            this.local = local; this.stamp = stamp; snapshot = true;
+            this.path = path; cache = Library.cacheDir(path); root = path.indexOf('/') < 0;
+            index = new JSONObject();
+        }
+        void restore(String name, JSONObject meta, boolean preview, boolean poster) throws Exception {
+            if (meta != null) index.put(name, meta);
+            if (preview) files.add(name + ".jpg");
+            if (poster) files.add(name + ".poster.jpg");
+        }
+        Dir(String path, LocalCatalog local) {
+            this.local = local; stamp = System.currentTimeMillis(); snapshot = false;
             this.path = path; cache = Library.cacheDir(path); root = path.indexOf('/') < 0;
             JSONObject idx = new JSONObject();
             try (SmbFile d = Library.open(cache, true)) { for (String n : d.list()) files.add(n); }
@@ -61,6 +75,8 @@ final class Thumbnails {
         synchronized JSONObject get(String name) { return index.optJSONObject(name); }
         JSONObject copy(String name) throws Exception { JSONObject e = get(name); return e == null ? new JSONObject() : new JSONObject(e.toString()); }
         synchronized void put(String name, JSONObject entry) throws Exception {
+            if (snapshot) throw new IllegalStateException("Read-only snapshot");
+            local.invalidate(this);
             index.put(name, entry);  // Saved under the lock so concurrent updates land in order.
             save(cache + "/index.json", index.toString(1).getBytes(StandardCharsets.UTF_8));
         }
@@ -100,7 +116,7 @@ final class Thumbnails {
     /** Rows show the 16:9 preview; the detail pane asks for the poster when one is saved. */
     void bind(ImageView view, Shelf.Item item, boolean poster) {
         boolean usePoster = poster && item.dir.files.contains(item.name + ".poster.jpg");
-        String key = item.path + (usePoster ? "#poster" : "");
+        String key = item.dir.stamp + ":" + item.path + (usePoster ? "#poster" : "");
         Object tag = view.getTag();
         if (key.equals(tag instanceof Request ? ((Request)tag).key : tag)) {
             Bitmap ready = memory.get(key);  // Another view's request may have finished it already.
@@ -139,7 +155,12 @@ final class Thumbnails {
             try {
                 bitmap = memory.get(key);  // The row and the detail pane often ask for the same image.
                 if (bitmap == null) {
-                    if (poster) bitmap = decode(Library.read(item.dir.cache + "/" + item.name + ".poster.jpg"), W, W * 3 / 2);
+                    if (poster) bitmap = decode(item.dir.local.picture(item.dir, item.dir.cache + "/" + item.name + ".poster.jpg"), W, W * 3 / 2);
+                    else if (item.dir.snapshot) {
+                        Dir d = item.dir;
+                        String path = d.files.contains(item.name + ".jpg") ? d.cache + "/" + item.name + ".jpg" : item.cover;
+                        if (path != null) bitmap = decode(d.local.picture(d, path), W, H);
+                    }
                     else if (slow) bitmap = generate(item);
                     else {
                         enriched = enrich(item);
@@ -186,7 +207,7 @@ final class Thumbnails {
         if (!backdrop.isEmpty() && item.cover == null) {
             try {
                 Bitmap b = decode(Tmdb.image("w780", backdrop), W, H);
-                if (b != null) memory.put(item.path, keep(item, b));
+                if (b != null) memory.put(d.stamp + ":" + item.path, keep(item, b));
             } catch (Exception x) { Log.w(TAG, "TMDB backdrop for " + item.path, x); }
         }
         d.put(item.name, e);
@@ -197,7 +218,7 @@ final class Thumbnails {
     private Bitmap saved(Shelf.Item item) throws Exception {
         Dir d = item.dir;
         if (d.files.contains(item.name + ".jpg")) {
-            Bitmap saved = decode(Library.read(d.cache + "/" + item.name + ".jpg"), W, H);
+            Bitmap saved = decode(d.local.picture(d, d.cache + "/" + item.name + ".jpg"), W, H);
             if (saved != null) return saved;
         }
         Bitmap b = item.cover != null ? cover(item.cover) : null;
@@ -218,6 +239,7 @@ final class Thumbnails {
         if (b.getWidth() > W) b = Bitmap.createScaledBitmap(b, W, Math.max(1, b.getHeight() * W / b.getWidth()), true);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         b.compress(Bitmap.CompressFormat.JPEG, 82, out);
+        d.local.invalidate(d);
         save(file, out.toByteArray());
         if (!readOnly) d.files.add(item.name + ".jpg");
         return b;
