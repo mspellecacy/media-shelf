@@ -1,31 +1,73 @@
 # Media Shelf
 
-Browse and play the movies and TV shows on your NAS, on an Android TV, an Android
-phone or a Linux desktop. There is no server to run: the apps read the SMB share
-themselves, and keep posters, previews and synopses in a hidden folder on it.
+Browse movies and TV shows on **Android TV, Android phones and Linux desktops**.
+Media Shelf streams videos from your NAS over SMB. There's no media server to
+install or keep running.
 
-## What it needs
+Publish a library snapshot once and each device gets a local SQLite catalog
+and artwork. You can browse posters, filter by genre and read episode summaries
+even when the NAS is asleep. Playback needs the share.
 
-- An SMB share (SMB 2 or 3) with a `movies` and a `tv` folder at its top. A movie is
-  a folder or a single file, and a show is a folder, best with a folder per season.
-- Guest access to it. The TV app signs in as guest and has no login screen. If guest
-  can write too, previews and titles are saved on the share; if not, the TV app still
-  works but makes them again each time.
-- A free [TMDB](https://www.themoviedb.org) API key, if you want posters, synopses,
-  genres and lengths. Nothing else uses the Internet.
+![Media Shelf on Linux with the Sci-Fi & Fantasy filter active and Andor selected](docs/screenshots/shows.png)
 
-There is no ready-made APK, because the build puts your NAS and your TMDB key in it.
+[Setup](#setting-up) · [Sync](#how-sync-works) · [TV and phone](#tv-and-phone) · [Desktop](#desktop) · [Import downloads](#importing-downloads) · [Benchmarks](BENCHMARK.md)
 
 ## Setting up
 
-    cp share.conf.example share.conf    # then put your NAS in it
-    nano tmdb.key                       # optional: just the key
+1. Use an SMB 2 or 3 share with `movies/` and `tv/` at its root. A movie can be
+   a file or a folder. Give each show its own folder, ideally with one folder
+   per season.
+2. Run `cp share.conf.example share.conf` and edit `share.conf` with your NAS
+   hostname, share name and fallback IP address for Android TV. For posters,
+   synopses and runtimes, put your [TMDB](#tmdb) key in `tmdb.key`. Git ignores
+   both files.
+3. On Linux, open the share in GNOME Files and run `./desktop/install.sh`
+   or launch `./desktop/media_shelf.py` directly. For Android, [build and
+   install the APK](#build). Android connects as guest and needs read access
+   to the videos and published snapshot.
+4. For local browsing, publish from a Linux computer with Python 3.11+,
+   Gio and write access to the share root. If you already have artwork or
+   just want a basic catalog, run `/usr/bin/python3 desktop/publish.py`.
+   To generate missing previews and metadata first, use
+   [`./prefill.py`](#previews-and-metadata) instead. It publishes automatically.
+5. Open Media Shelf or choose **Refresh** (**F5** on desktop) to sync.
 
-Then [build the TV app](#build), or run `./desktop/install.sh` for the
-[desktop app](#desktop), which needs no build. Git ignores both files.
+Without a published snapshot, the apps browse the share directly and cache
+visited folders for 24 hours. Android can save generated previews and metadata
+when guest has write access. The desktop app only reads from the NAS.
 
-`share.conf` takes the NAS's name, the share's name, and an IP address for Android TV
-to fall back on, since it can't resolve `.local` names.
+## How sync works
+
+The publisher scans the library and writes a versioned snapshot under
+`.mediashelf/snapshots/` at the share root. The original videos, JPEGs and
+metadata stay in place.
+
+| Component | Contents |
+| --- | --- |
+| `manifest.json` | Snapshot version, file sizes and SHA-256 checksums |
+| `catalog-….sqlite` | Folders, titles, episode details and offsets into artwork packs |
+| `movies-….pack`, `tv-….pack` | Top-level posters and previews |
+| `episodes-….pack` | Artwork inside movie and TV folders |
+
+On startup, the apps open the last local snapshot and check the NAS in the
+background. An unchanged library costs one manifest read. A metadata edit
+downloads just the changed catalog. When new artwork is appended, a client
+with the matching previous pack downloads only the new bytes. Skipping pack
+versions or compacting a pack can require downloading that pack in full.
+
+Clients verify downloads before switching snapshots and keep the previous
+generation for open views. Allow room for both on each device. Desktop
+replicas live under `~/.cache/media-shelf/` or `$XDG_CACHE_HOME/media-shelf/`.
+Android uses private app storage.
+
+**After changing files by hand**, run `/usr/bin/python3 desktop/publish.py`
+again. Refresh checks for a new publication. It doesn't rescan the NAS on a
+device with a snapshot. Use `--compact` on the publisher to rebuild packs
+without obsolete images. Older published files remain on the NAS.
+
+In a [desktop benchmark](BENCHMARK.md) with 481 movies and 72 shows, the
+initial 109 MiB sync took 1.9 seconds. Opening Movies took 2.24 ms locally
+and 98.39 ms over SMB. Those timings cover catalog reads and exclude rendering.
 
 ## TV and phone
 
@@ -52,9 +94,10 @@ per-second summary of requests, service time and idle gaps, plus a line for any
 request slower than 50 ms or after more than a second idle
 (`adb logcat -s MediaShelf`).
 
-On a TV the list sits beside a detail pane showing the highlighted title's poster
-or preview, rating, length, genres and synopsis. The highlighted row has a mint outline; Back
-returns to the row you came from.
+On a TV the detail pane shows the highlighted title's poster or preview,
+rating, length, genres and synopsis. Back returns to the highlighted row.
+For [numbered episodes](#tmdb), the TV shows the episode summary in the
+detail pane and phones show it below the episode title.
 
 Top-level titles show their length in the row and pane: TMDB's runtime for a
 movie (the theatrical cut, so an extended or director's cut runs longer than
@@ -64,25 +107,21 @@ titles have genres, and each folder keeps its own choice for the session.
 
 ## Previews and metadata
 
-Previews and metadata are made once and saved on the share in a hidden mirror
-tree, `movies/.mediashelf/…` and `tv/.mediashelf/…`: `NAME.jpg` (preview),
-`NAME.poster.jpg` (TMDB poster) and `index.json` (metadata and "no preview"
-markers). Writing there never changes a media folder's modified date, which the
-Newest/Oldest sorts use. Preview order: saved preview, `Title.jpg` /
-`Title-thumb.jpg` / `Title-poster.jpg` beside the video, TMDB backdrop
-(top-level titles), then `poster/folder/cover.jpg` inside a folder, then a video
-still. One worker reads saved previews and another makes stills, so slow stills
-never hold up cached rows. To redo a preview, delete its file under `.mediashelf`.
+The source artwork and metadata live in two hidden mirror trees,
+`movies/.mediashelf/…` and `tv/.mediashelf/…`. They contain `NAME.jpg` previews,
+`NAME.poster.jpg` posters and `index.json` metadata. Updating them preserves the
+media folders' modification dates for sorting. To regenerate a preview,
+delete its JPEG in the mirror and run prefill for the folder.
 
-Stills and TMDB lookups are slow on a TV box, so do them on a wired computer
-instead. Close the app first, then run `./prefill.py` for everything or
-`./prefill.py tv/Show` for one folder. It needs Linux with ffmpeg and a JDK, and
+On a wired Linux computer, close the app and run `./prefill.py` for everything or
+`./prefill.py tv/Show` for one folder. Prefill needs ffmpeg and a JDK. It
 reads media through the GNOME mount, so open the share in Files first (or set
 `SHARE=/path` to use another mount). It makes previews with ffmpeg and
 fetches TMDB metadata, posters and backdrops for top-level titles. It then
-uploads the results as GUEST with `tools/ShareSync.java` (run `./build.sh` once
-first). The upload has to be as guest: the app writes as guest, and guest usually
-can't write into folders another account created.
+uploads the results as guest with `tools/ShareSync.java`. Run [the Android
+build](#build) once first to fetch the Java dependencies. Guest needs write
+access to the two mirror trees. The publisher writes the separate snapshot
+through your mounted share.
 
 Both `./prefill.py` and `./tools/shelf_import.py` publish a full library snapshot
 once after a successful batch, including a targeted prefill or `--meta` run.
@@ -110,12 +149,12 @@ Videos play in the system's default player. The arrow beside **Play**, or a righ
 click, plays one in another player or picks the one to always use. The player runs
 on its own, so closing Media Shelf leaves it playing.
 
-It opens the share through the GNOME mount, as prefill.py does, and connects it if
-it isn't mounted yet (`SHARE=/path` uses another mount). It only ever reads the
-share: that mount is often a named login, and guest, which the TV app and prefill.py
-write as, can't write into folders it creates. So it makes no previews and looks
-nothing up; a title that nothing has catalogued yet shows its folder name until the
-TV app or prefill.py gets to it. Its settings are in `~/.config/media-shelf/`.
+![Desktop episode list for Firefly with the preview, runtime and synopsis for Serenity](docs/screenshots/episodes.png)
+
+The desktop player needs the share mounted for playback. Open it in GNOME
+Files or set `SHARE=/path` to use another mount. The browser reads artwork
+and descriptions from the replica once synced. Settings live in
+`~/.config/media-shelf/`.
 
 ## Importing downloads
 
@@ -163,27 +202,28 @@ program still using the downloads loses them.
 This application uses TMDB and the TMDB APIs but is not endorsed, certified, or
 otherwise approved by TMDB.
 
-Put a TMDB v3 API key or v4 read-access token in `tmdb.key` (gitignored) and
-rebuild. The key is compiled into the APK. Top-level movies and shows are looked
-up once, as they first appear on screen. The title and year come from the folder
-name, so `Dark City (1998) [1080p]` finds Dark City. The result (with its TMDB
-id) is stored in `index.json`, with its genres and runtime (a show's seasons and
-episode length). To redo a wrong match, delete its entry there. Entries matched
-before genres were kept get them from `./prefill.py --meta`, which only updates
-the two top-level `index.json` files (no stills or pruning).
+Put a TMDB v3 API key or v4 read-access token in `tmdb.key`. The publisher
+and prefill read the file at runtime. Rebuild Android if you change its
+embedded key. Keep the APK private because it contains your NAS settings
+and any key supplied at build time.
+
+Prefill looks up movies and shows by title and year, then saves the TMDB ID,
+genres and runtime in the library's `index.json`. To correct a match, remove
+its entry and rerun prefill. Use `./prefill.py --meta` to fill missing top-level
+metadata and publish without generating video stills or pruning files.
 
 Publication also adds episode names, descriptions and runtimes to the SQLite
 catalog using the show's TMDB ID and episode numbers such as `S02E03` or
 `2x03`. Put numbered videos directly in the show folder or in `Season 02`
-or `Specials`. Bonus folders are skipped. If the filename includes an episode title, the
-publisher checks it against TMDB to handle alternate broadcast orders and
+or `Specials`. Bonus folders are skipped. If the filename includes an episode
+title, the publisher checks it against TMDB to handle alternate broadcast orders and
 combined episodes. The publisher reuses saved descriptions across runs and
 retries missing ones. Unmatched files keep their local episode number and title.
 These details sync with the catalog and require no client-side TMDB requests.
 
-[TMDB's terms](https://www.themoviedb.org/api-terms-of-use) are between you and them,
-as it is your key. Two worth knowing: no commercial use without an agreement, and no
-keeping their data for more than six months. Media Shelf doesn't expire what it saved.
+Review [TMDB's terms](https://www.themoviedb.org/api-terms-of-use) before
+using or sharing metadata and artwork. Media Shelf doesn't automatically
+expire saved metadata.
 
 ## Build
 
@@ -196,16 +236,17 @@ Open MediaShelf.apk in the TV's file manager. Android TV may ask you to
 allow that file manager to install apps. The launcher entry is **Media Shelf**.
 For an authorized ADB device, use `adb -s DEVICE install -r MediaShelf.apk`.
 
-Keep the APK to yourself: anyone who has it can read your TMDB key out of it.
-
 ## Tests
 
-`python3 test/test_nas.py`, `test/test_desktop.py` and `test/test_shelf_import.py` run
-on made-up settings and a fake share. `test/ReadAheadTest.java` checks the read-ahead on
-a plain JVM; the command is in its header.
+Run `/usr/bin/python3 -m unittest discover -s test` for the Python suite,
+including publication, incremental sync, offline reads and episode matching.
+The tests use temporary shares. The header of `test/ReadAheadTest.java`
+has the command for the JVM read-ahead test. See [BENCHMARK.md](BENCHMARK.md)
+for the optional real-share benchmarks.
 
 ## Licence
 
 [MIT](LICENSE), except the TMDB logo (`desktop/tmdb.svg`, `res/drawable-nodpi/tmdb.png`),
-which is TMDB's. The build downloads [jcifs-ng](https://github.com/AgNO3/jcifs-ng) (LGPL 2.1),
+which is TMDB's. Screenshot artwork and video stills belong to their respective
+owners. The build downloads [jcifs-ng](https://github.com/AgNO3/jcifs-ng) (LGPL 2.1),
 Bouncy Castle and SLF4J, each under its own licence, and puts them in the APK.
