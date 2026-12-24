@@ -36,6 +36,7 @@ public class Shelf extends Activity {
     ListView list;
     Rows adapter;
     Thumbnails thumbnails;
+    Replica replica;
 
     static class Item {
         final Thumbnails.Dir dir;
@@ -187,6 +188,12 @@ public class Shelf extends Activity {
         page.setFocusableInTouchMode(true);
         if(!television) page.requestFocus();
         if(state!=null)filter.setText(state.getString("query",""));
+        replica=new Replica(this);
+        // On first install check for a published library before starting live enrichment.
+        if(!replica.installed())io.execute(()->replica.sync());
+        else new Thread(()->{
+            if(replica.sync())runOnUiThread(()->{if(!isDestroyed()&&!isFinishing())load();});
+        },"catalog-sync").start();
         load();
     }
     /** Credits TMDB, with the notice and logo its terms ask for in anything that uses its API. */
@@ -246,7 +253,9 @@ public class Shelf extends Activity {
         io.execute(()->{
             try {
                 LocalCatalog local=LocalCatalog.get(this);
-                List<Item> cached=refresh?null:local.read(folder);
+                if(refresh)replica.sync();
+                List<Item> cached=replica.read(folder,local);
+                if(cached==null&&!refresh)cached=local.read(folder);
                 List<Item> found=cached!=null?cached:scan(folder,local);
                 runOnUiThread(()->{
                     if(ticket!=generation)return;

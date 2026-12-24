@@ -288,6 +288,16 @@ class Window(Adw.ApplicationWindow):
         self.actions()
         self.connect("close-request", self.closing)
         self.load()
+        in_background(self.check_snapshot)
+
+    def check_snapshot(self):
+        if catalog.synchronize():
+            later(self.snapshot_changed)
+
+    def snapshot_changed(self):
+        self.remember()
+        self.films.clear()
+        self.load()
 
     # Layout
 

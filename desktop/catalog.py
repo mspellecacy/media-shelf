@@ -4,13 +4,20 @@ The share is read through the GNOME mount, a named login. The TV app and prefill
 guest, and guest can't write into anything the named login creates there, so the desktop app only reads it.
 The rules (what counts as a video, titles, lengths, sort orders) are those of Shelf.java and Library.java."""
 from contextlib import closing, contextmanager
-import sqlite3
 import json
 import os
 import re
+import sqlite3
 import sys
+import threading
 import time
 import unicodedata
+from pathlib import Path
+
+if __package__:
+    from . import replica
+else:
+    import replica
 
 from gi.repository import Gio, GLib
 
@@ -131,7 +138,7 @@ class Item:
         return f"{count}   ·   {text} episodes" if full and text else count
 
 
-def load(path):
+def load(path, *, strict=False):
     """The items in a folder, unsorted. Raises NotSet, NotMounted, or GLib.Error when only this folder can't be read."""
     if not valid(path):
         raise ValueError(path)
@@ -146,7 +153,9 @@ def load(path):
     cache = cache_dir(path)
     try:
         saved = {name for name, *_ in entries(cache)}
-    except GLib.Error:
+    except GLib.Error as error:
+        if strict and not error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND):
+            raise
         saved = set()  # nothing catalogued here yet
     index = {}
     if "index.json" in saved:
@@ -154,8 +163,12 @@ def load(path):
             with open(os.path.join(share(), cache, "index.json"), encoding="utf-8") as f:
                 index = json.load(f)
         except (OSError, ValueError) as e:
+            if strict:
+                raise
             print(f"media-shelf: unreadable {cache}/index.json: {e}", flush=True)
     if not isinstance(index, dict):
+        if strict:
+            raise ValueError("Invalid metadata index in " + cache)
         index = {}
     images = {name.lower(): name for name, is_folder, *_ in listing if not is_folder and name.lower().endswith(IMAGES)}
 
@@ -177,6 +190,10 @@ def load(path):
 
 def only_video(item):
     """The one video directly inside a folder, as for nearly every movie; None when there are more, or none."""
+    found = packed(item.path)
+    if found:
+        videos = [i for i in found[0] if not i.is_folder]
+        return videos[0] if len(videos) == 1 else None
     videos = [e for e in entries(item.path) if not e[1] and not e[0].startswith(".") and VIDEO.match(e[0])]
     return Item(item.path, *videos[0]) if len(videos) == 1 else None
 
@@ -221,6 +238,11 @@ def snapshot(path, refresh=False):
         raise ValueError(path)
     if not (os.environ.get("SHARE") or nas.is_set()):
         raise NotSet
+    if refresh:
+        synchronize()
+    found = packed(path)
+    if found:
+        return found
     source = os.path.join(os.path.abspath(share()), path)
     if not refresh:
         try:
@@ -243,6 +265,8 @@ def snapshot(path, refresh=False):
 
 
 def picture(path, stamp):
+    if isinstance(stamp, replica.Folder):
+        return stamp.picture(path)
     try:
         with database() as db:
             row = db.execute("SELECT data FROM pictures WHERE stamp=? AND path=?", (stamp, path)).fetchone()
@@ -261,3 +285,24 @@ def picture(path, stamp):
         except (OSError, sqlite3.Error):
             pass
     return data
+
+
+_sync_lock = threading.Lock()
+
+
+def synchronize():
+    """Runs on a worker. A failed update leaves the last usable snapshot selected."""
+    with _sync_lock:
+        try:
+            root = share()
+            return replica.sync(Path(root) / replica.DIRECTORY, replica.cache(root))
+        except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as e:
+            print(f"media-shelf: snapshot sync failed: {e}", file=sys.stderr)
+            return None
+
+
+def packed(path):
+    try:
+        return replica.read(replica.cache(share()), path, Item)
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as e:
+        print(f"media-shelf: local snapshot unavailable: {e}", file=sys.stderr)

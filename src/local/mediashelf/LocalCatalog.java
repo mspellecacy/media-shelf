@@ -67,6 +67,8 @@ final class LocalCatalog extends SQLiteOpenHelper {
     }
 
     byte[] picture(Thumbnails.Dir dir, String path) throws Exception {
+        Replica.Image image = dir.packed.get(path);
+        if (image != null) return image.read();
         String key = source(dir.path);
         try (Cursor c = getReadableDatabase().rawQuery("SELECT data FROM pictures WHERE source=? AND stamp=? AND path=?",
                 new String[]{key, Long.toString(dir.stamp), path})) {

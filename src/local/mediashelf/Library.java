@@ -68,6 +68,12 @@ final class Library {
         return guest;
     }
 
+    static SmbFile snapshotFile(String name) throws Exception {
+        if (!name.matches("[a-z0-9.-]+") || name.startsWith(".")) throw new IllegalArgumentException();
+        return new SmbFile(new java.net.URL(null, "smb://" + host() + "/" + Nas.SHARE +
+            "/.mediashelf/snapshots/" + name, guest().getUrlHandler()), guest());
+    }
+
     static SmbFile open(String path, boolean directory) throws Exception {
         String[] parts = path.split("/", -1);
         if (!(parts[0].equals("movies") || parts[0].equals("tv"))) throw new IllegalArgumentException();

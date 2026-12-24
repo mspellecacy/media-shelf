@@ -47,6 +47,7 @@ final class Thumbnails {
         final boolean root;
         final Set<String> files = Collections.synchronizedSet(new HashSet<>());
         private final JSONObject index;
+        final Map<String,Replica.Image> packed = new HashMap<>();
         final LocalCatalog local;
         final long stamp;
         final boolean snapshot;
